@@ -564,16 +564,24 @@ function makeSampler(img){
     return [d.data[i] / 255, d.data[i + 1] / 255, d.data[i + 2] / 255, d.data[i + 3] / 255];
   }};
 }
-const heightSamplers = {}, colorSamplers = {}, contours = {};
+const heightSamplers = {}, colorSamplers = {}, contours = {}, texCache = {};
 async function prepAssets(){
+  /* a garment is built ONLY after its textures are fully loaded — otherwise
+     alphaTest discards the untextured cloth and leaves a ribbon-only ghost */
   await Promise.all(PRODUCTS.map(async p => {
-    const [cImg, hImg, contour] = await Promise.all([
+    const [cImg, hImg, contour, tex, nTex, bTex] = await Promise.all([
       loadImg(p.tex), loadImg(`assets/tex-${p.id}-h.png`),
-      fetch(`assets/contour-${p.id}.json`).then(r => r.json())
+      fetch(`assets/contour-${p.id}.json`).then(r => r.json()),
+      texLoader.loadAsync(p.tex),
+      texLoader.loadAsync(`assets/tex-${p.id}-n.png`),
+      texLoader.loadAsync(`assets/tex-${p.id}-back.png`)
     ]);
     contours[p.id] = contour;
     heightSamplers[p.id] = makeSampler(hImg);
     colorSamplers[p.id] = makeSampler(cImg);
+    tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+    bTex.colorSpace = THREE.SRGBColorSpace;
+    texCache[p.id] = {tex, nTex, bTex};
   }));
 }
 
@@ -591,10 +599,7 @@ PRODUCTS.forEach((p, i) => {
   hook.position.y = -0.015; hook.rotation.z = Math.PI * 0.85; hook.castShadow = true;
   group.add(hook);
 
-  const tex = loadTex(p.tex);
-  tex.anisotropy = 8;
-  const nTex = loadTex(`assets/tex-${p.id}-n.png`);
-  const bTex = loadTex(`assets/tex-${p.id}-back.png`);
+  const {tex, nTex, bTex} = texCache[p.id];
   const [W, H] = PLANE_SIZE[p.id];
   /* V5 volume: the plane is DISPLACED by the garment's own height map, so folds
      exist in the geometry itself, then lit through the normal map */
@@ -625,6 +630,7 @@ PRODUCTS.forEach((p, i) => {
     depthPacking: THREE.RGBADepthPacking, map: tex, alphaTest: 0.45
   });
   cloth.userData.productIndex = i;
+  cloth.frustumCulled = false; clothBack.frustumCulled = false;
   group.add(cloth); group.add(clothBack);
   /* thickness: a ribbon around the silhouette joins front and back — the edge
      is real geometry with the garment's own edge colours, not a paper cutout */
